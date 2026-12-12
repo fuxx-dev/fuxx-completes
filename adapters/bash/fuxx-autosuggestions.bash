@@ -45,8 +45,12 @@ if _fuxx_as_here; then
 fi
 
 if [[ -z ${_FUXX_AS_STATE+set} ]]; then
-  # '' until the first prompt, then `on` or `off`; why it is off (design §7).
+  # '' until the first prompt, then `on` or `off`; why it is off (design §7). `asleep` for a
+  # moment after the core went idle, until a new one starts at the same prompt or key.
   _FUXX_AS_STATE='' _FUXX_AS_WHY=''
+  # The idle-sleep chore (2026-12-12): the core exits after this many seconds with no line from
+  # us (0 = never); the keys are bound once, not again when a new core starts.
+  _FUXX_AS_IDLE_SECS=600 _FUXX_AS_BOUND=''
   _FUXX_AS_SECOND=()
   _FUXX_AS_DATA=${FUXX_PLUGIN_DATA-}
   _FUXX_AS_PID='' _FUXX_AS_WFD='' _FUXX_AS_RFD='' _FUXX_AS_KEEPFD='' _FUXX_AS_SPARE_FD=''
@@ -219,7 +223,8 @@ _fuxx_as_start() {
   local hist=${HISTFILE-}
   [[ -n $hist && $hist != /* ]] && hist=$PWD/$hist
   _FUXX_AS_STATE=on
-  if ! _fuxx_as_send hello 1 bash "$BASH_VERSION" bash "$hist" autosuggestions; then
+  if ! _fuxx_as_send hello 1 bash "$BASH_VERSION" bash "$hist" autosuggestions \
+     || ! _fuxx_as_send idlecfg "$_FUXX_AS_IDLE_SECS"; then
     _fuxx_as_stop kill write-failed
     return 0
   fi
@@ -229,7 +234,10 @@ _fuxx_as_start() {
     _FUXX_AS_S0=$SECONDS
   fi
   # Under ble.sh its own editor reads the keys: our source feeds its grey text instead.
-  [[ -n ${BLE_VERSION-} ]] || _fuxx_as_bind_keys
+  if [[ -z ${BLE_VERSION-} && -z $_FUXX_AS_BOUND ]]; then
+    _fuxx_as_bind_keys
+    _FUXX_AS_BOUND=1
+  fi
 }
 
 # A private folder (`mkdir -m 700`) in $TMPDIR, in _FUXX_AS_DIR.
@@ -300,6 +308,13 @@ _fuxx_as_got() {
       _FUXX_AS_SPARE_FD=''
       [[ $rest == 1 ]] || { _fuxx_as_stop kill protocol; return 1; }
       ;;
+    idle)
+      # The core heard nothing for _FUXX_AS_IDLE_SECS and is exiting: not a crash. It is gone,
+      # so it is never signalled; the caller starts a new one.
+      _fuxx_as_stop gone
+      _FUXX_AS_STATE=asleep _FUXX_AS_WHY=''
+      return 1
+      ;;
     suggestion)
       _FUXX_AS_RID=${rest%%"$us"*}
       _FUXX_AS_RTEXT=${rest#*"$us"}
@@ -346,8 +361,13 @@ _fuxx_as_now() {
 _fuxx_as_sync_suggest() {
   local buffer=$1 cursor=$2 ble=${3-}
   REPLY=''
+  # A sleeping core is started again and this key does nothing: it never waits on a core that
+  # is still starting.
+  if [[ $_FUXX_AS_STATE == on ]] && ! _fuxx_as_drain && [[ $_FUXX_AS_STATE == asleep ]]; then
+    _fuxx_as_start
+    return 1
+  fi
   [[ $_FUXX_AS_STATE == on ]] || return 1
-  _fuxx_as_drain || return 1
   (( ${#buffer} > 1000 )) && return 1
   [[ $buffer == *[$'\x1f\x1e']* ]] && return 1
   local id=$_FUXX_AS_NEXT_ID
@@ -575,6 +595,10 @@ _fuxx_as_prompt_work() {
     _fuxx_as_start
     return 0
   fi
+  # A core that went idle said so as its last line: read what is waiting, and start a new core
+  # before this command's report, so the report reaches a live one.
+  (( _FUXX_AS_HOST )) || [[ $_FUXX_AS_STATE != on ]] || _fuxx_as_drain
+  [[ $_FUXX_AS_STATE == asleep ]] && _fuxx_as_start
   [[ $_FUXX_AS_STATE == on ]] || return 0
   if (( _FUXX_AS_HOST )); then
     # The line was run or abandoned; then what is waiting (hello), then this command's report.

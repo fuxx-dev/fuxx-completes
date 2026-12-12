@@ -632,10 +632,12 @@ The shell plugins can't link a Rust crate, so they talk to a small binary, `fuxx
   | adapter → core | `ran` | cwd (where it started), exit status (i32), time (Unix seconds), command |
   | adapter → core | `prev` | the command just run, as the adapter will report it (after its filters; empty = unknown), then optionally its exit status (M1d; sent with every known command). No reply. Added in M1 without a version bump: an older core ignores the unknown kind; an M1c core drops the three-field form as malformed (no fix, no follows) |
   | adapter → core | `listcfg` | list size (0 = no list, at most 5), the pause in ms, empty line (`0`/`1`). No reply. M1c; an older core ignores it |
+  | adapter → core | `idlecfg` | seconds with no line before the core goes idle (0 = never; never sent = never). No reply. The idle-sleep chore, 2026-12-12; an older core ignores it |
   | adapter → core | `bye` | none |
   | core → adapter | `ready` | protocol (`1`) |
   | core → adapter | `suggestion` | id, text after the buffer (empty = none) |
   | core → adapter | `list` | id, then one field per item (whole command lines). Pushed, not asked for: after the pause that follows the newest `suggest` (M1c) |
+  | core → adapter | `idle` | none. Pushed: the `idlecfg` time passed with no line, and the core exits right after |
 
   **The list (M1c, AI's calls).** With a `listcfg` of size N > 0, each `suggest` (an empty buffer
   too, when the empty-line setting is on; it is answered "no suggestion") arms one pending list,
@@ -651,6 +653,24 @@ The shell plugins can't link a Rust crate, so they talk to a small binary, `fuxx
   `cd`/`pushd` is an alias or function or `CDABLE_VARS` is on (§5.4) (**AI's call**). Unknown kinds are ignored. A `suggest` whose id parses but whose other fields don't still gets an
   empty `suggestion` for that id, so the adapter's one-in-flight slot always clears. A JSON encoding
   of the same messages is added when an embedder in another language needs one (deferred).
+- **Idle sleep (the user's request, 2026-12-12; design
+  `superpowers/specs/2026-12-12-idle-sleep-design.md`).** A shell nobody types in shouldn't keep
+  a process (the user saw one per shell in Activity Monitor, most of them shells running an AI
+  agent for hours). After `hello` both adapters send `idlecfg 600`; the serve loop keeps that
+  deadline beside the list's, any line read (decodable or not) restarts it, and when it passes the
+  core writes `idle` and exits. A core that never gets `idlecfg` never sleeps, so an older adapter
+  with a newer core keeps the old behaviour. The adapter takes `idle` as sleep, not a crash: it
+  stops its side without signalling (the core is gone), sets the state `asleep`, and starts a new
+  core through its usual start at the next prompt or key; an EOF without `idle` is still a crash
+  (`off`, `exited`). A core can go idle while a command runs, when ZLE isn't watching its pipe
+  (bash only ever reads at a prompt or key), so at each prompt both adapters first read the lines
+  already waiting, and wake a sleeping core, before the command's `ran` and `prev` go out.
+  **zsh:** the key that wakes it sends its request straight after `hello` (an answer may be empty
+  while history loads, about 55 ms measured; the next key shows the ghost text); the ghost text on
+  screen goes when the core goes. **bash:** the explicit key that finds an `idle` starts a new
+  core and does nothing (no `sync` wait on a core still starting); the keys are bound once, not
+  again for the new core. fish and host mode keep no core and are unchanged. A fresh core answers
+  `ready` in 2–5 ms (measured 2026-12-12).
 - **Request modes (AI's call).** Every request has a `mode`: `async` (the default; the adapter
   doesn't wait, the answer is drawn when it arrives) or `sync` (the bash explicit keys of §3; the
   adapter waits at most 50 ms). A `sync` request is answered ahead of queued `async` work and never

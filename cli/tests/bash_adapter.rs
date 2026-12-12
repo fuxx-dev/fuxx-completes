@@ -1063,3 +1063,136 @@ fn set_u_prints_nothing_in_host_mode() {
     assert!(!screen.contains("unbound variable"), "{screen}");
     assert!(screen.contains("host mode    on"), "{screen}");
 }
+
+// The idle-sleep chore (2026-12-12): an idle core says `idle` and exits; bash reads it at the
+// next prompt or explicit key and starts a new core there.
+
+const IDLE_RC: &str = "_FUXX_AS_IDLE_SECS=1";
+
+fn pid_alive(pid: u32) -> bool {
+    std::process::Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// `$_FUXX_AS_PID` (runs a command, so it is also a prompt).
+fn core_pid(b: &mut BashHarness) -> u32 {
+    let out = b.home().join("pid.out");
+    let _ = std::fs::remove_file(&out);
+    b.run("echo $_FUXX_AS_PID > $HOME/pid.out");
+    std::fs::read_to_string(&out)
+        .unwrap()
+        .trim()
+        .parse()
+        .expect("a core pid")
+}
+
+#[test]
+fn sends_idlecfg_after_hello() {
+    let b = BashHarness::start(BashOpts {
+        core_script: Some(RECORDER),
+        ..Default::default()
+    });
+    assert!(
+        poll(Duration::from_secs(3), || wire(&b).lines().count() >= 2),
+        "wire: {:?}",
+        wire(&b)
+    );
+    let w = wire(&b);
+    let lines: Vec<&str> = w.lines().collect();
+    assert!(lines[0].starts_with("hello"), "{w:?}");
+    assert_eq!(lines[1], format!("idlecfg{US}600"), "{w:?}");
+}
+
+#[test]
+fn an_idle_core_sleeps_and_the_next_prompt_wakes_it() {
+    let mut b = BashHarness::start(BashOpts {
+        rc_after: IDLE_RC.into(),
+        ..git_history()
+    });
+    settle(&mut b);
+    let first = core_pid(&mut b);
+    assert!(
+        poll(Duration::from_secs(3), || !pid_alive(first)),
+        "core {first} never went to sleep"
+    );
+    b.run(""); // the prompt that wakes it (a command line reads the pid before its prompt)
+    let second = core_pid(&mut b);
+    assert_ne!(second, first);
+    assert!(pid_alive(second));
+    let s = b.state();
+    assert_eq!(s.state, "on");
+    b.send("git s");
+    b.wait_state(|s| s.buffer == "git s");
+    b.send(accept_key());
+    b.wait_state(|s| s.buffer == "git status");
+    b.send("\x03");
+    let screen = doctor(&mut b);
+    assert!(screen.contains("state        on"), "{screen}");
+    assert!(!screen.contains(" kept"), "keys re-bound as kept: {screen}");
+    assert!(!screen.to_lowercase().contains("error"), "{screen}");
+}
+
+#[test]
+fn a_long_command_still_reports() {
+    let real = env!("CARGO_BIN_EXE_fuxx-completes");
+    let mut b = BashHarness::start(BashOpts {
+        core_script: Some(
+            r#"echo $$ >> "$HOME/cores"; tee -a "$HOME/wire.log" | "$REAL_CORE" serve"#,
+        ),
+        rc_before: format!("export REAL_CORE='{real}'"),
+        rc_after: IDLE_RC.into(),
+        ..git_history()
+    });
+    settle(&mut b);
+    b.run("sleep 3; echo marker");
+    let prev = format!("prev{US}sleep 3; echo marker{US}0");
+    assert!(
+        poll(Duration::from_secs(3), || wire(&b).contains(&prev)),
+        "wire: {:?}",
+        wire(&b)
+    );
+    let w = wire(&b);
+    let second_hello = w.match_indices("hello").nth(1).expect("a second hello").0;
+    assert!(
+        w[second_hello..].contains(&prev),
+        "the report went to the sleeping core: {w:?}"
+    );
+}
+
+#[test]
+fn an_explicit_key_on_a_sleeping_core_does_nothing_and_never_waits() {
+    let mut b = BashHarness::start(BashOpts {
+        rc_after: IDLE_RC.into(),
+        ..git_history()
+    });
+    settle(&mut b);
+    let first = core_pid(&mut b);
+    b.send("git s"); // typing sends nothing in bash: the idle clock keeps running
+    b.wait_state(|s| s.buffer == "git s");
+    assert!(
+        poll(Duration::from_secs(3), || !pid_alive(first)),
+        "core {first} never went to sleep"
+    );
+    let t = Instant::now();
+    b.send(accept_key());
+    let s = b.state();
+    assert!(
+        t.elapsed() < Duration::from_millis(200),
+        "{:?}",
+        t.elapsed()
+    );
+    assert_eq!(s.buffer, "git s");
+    assert_eq!(s.state, "on", "the key started a new core");
+    // The new core answers a later key.
+    assert!(
+        poll(Duration::from_secs(3), || {
+            b.send(accept_key());
+            b.state().buffer == "git status"
+        }),
+        "no suggestion from the new core"
+    );
+}

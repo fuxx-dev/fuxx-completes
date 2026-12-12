@@ -31,6 +31,18 @@ fuxx's own roadmap.
 
 Newest first. Add an entry whenever a task is ready.
 
+- **2026-12-12** — **Chore: an idle core goes to sleep (the user: "can we make the active zsh to be
+  inactive if idle for about 10 minutes?", then "commit + push + release it").** Every zsh and bash
+  shell kept its `fuxx-completes serve` for as long as it lived (eight in the user's Activity
+  Monitor). Now the adapters send `idlecfg 600` after `hello`; a core with no line for 10 minutes
+  says `idle` and exits, the adapter goes `asleep` and starts a new core at the next prompt or key
+  (design §5.5, [spec](superpowers/specs/2026-12-12-idle-sleep-design.md),
+  [plan](plans/Chore%20Plan%20-%20Idle%20Sleep.md)). At each prompt both adapters read what the
+  core already sent before reporting the command just run, so a command that outlasts the idle
+  time (an AI agent's) still reaches a live core; a test proves the report is lost without that
+  read. New tests: protocol (3), serve loop (4), zsh (3, one exact-wire test updated), bash (4).
+  Built in the session on branch `chore/idle-sleep`.
+
 - **2026-11-25** — **0.1.1 released on all four channels (the user: "commit, push and release it").** The gutter-list
   look committed on `chore/gutter-list` (c8e4c56), version 0.1.1 (0db7c60: `[workspace.package]`,
   both pins, `fuxx-plugin.conf`, the README), fast-forwarded into `main` and pushed. Workspace
