@@ -296,6 +296,8 @@ impl Session {
                 }
                 None
             }
+            // The serve loop keeps the idle clock (`serve::serve_with`); nothing to do here.
+            Request::IdleConfig { .. } => None,
             Request::Bye => {
                 self.pending = None;
                 None

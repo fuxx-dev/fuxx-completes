@@ -62,6 +62,11 @@ pub enum Request {
         delay: std::time::Duration,
         empty: bool,
     },
+    /// Exit after `after` with no line from the adapter, saying `idle` first (the idle-sleep
+    /// chore, 2026-12-12). `Duration::ZERO` = never, as when it isn't sent. No reply.
+    IdleConfig {
+        after: std::time::Duration,
+    },
     Bye,
 }
 
@@ -81,6 +86,9 @@ pub enum Response {
         id: u64,
         items: Vec<String>,
     },
+    /// The core heard nothing for the `idlecfg` time and exits now; the adapter may start a new
+    /// one when it is next used.
+    Idle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +109,7 @@ pub fn decode_request(line: &[u8]) -> Result<Request, DecodeError> {
         b"ran" => decode_ran(&fields),
         b"prev" => decode_prev(&fields),
         b"listcfg" => decode_listcfg(&fields),
+        b"idlecfg" => decode_idlecfg(&fields),
         b"bye" if fields.len() == 1 => Ok(Request::Bye),
         b"bye" => Err(DecodeError::Malformed { id: None }),
         other => Err(unknown(other)),
@@ -189,6 +198,7 @@ pub fn encode_request(req: &Request) -> Vec<u8> {
             &delay.as_millis().to_string(),
             if *empty { "1" } else { "0" },
         ]),
+        Request::IdleConfig { after } => join(&["idlecfg", &after.as_secs().to_string()]),
         Request::Bye => join(&["bye"]),
     }
 }
@@ -226,6 +236,8 @@ pub fn decode_response(line: &[u8]) -> Result<Response, DecodeError> {
                 .ok_or(bad(Some(id)))?;
             Ok(Response::List { id, items })
         }
+        b"idle" if fields.len() == 1 => Ok(Response::Idle),
+        b"idle" => Err(bad(None)),
         other => Err(unknown(other)),
     }
 }
@@ -253,6 +265,7 @@ pub fn encode_response(resp: &Response) -> Vec<u8> {
             );
             join(&parts)
         }
+        Response::Idle => join(&["idle"]),
     }
 }
 
@@ -352,6 +365,17 @@ fn decode_listcfg(fields: &[&[u8]]) -> Result<Request, DecodeError> {
         size: size.min(5),
         delay: std::time::Duration::from_millis(ms),
         empty,
+    })
+}
+
+fn decode_idlecfg(fields: &[&[u8]]) -> Result<Request, DecodeError> {
+    let bad = DecodeError::Malformed { id: None };
+    let [_, secs] = fields[..] else {
+        return Err(bad);
+    };
+    let secs: u64 = parse(secs).ok_or(bad)?;
+    Ok(Request::IdleConfig {
+        after: std::time::Duration::from_secs(secs),
     })
 }
 
@@ -823,6 +847,46 @@ mod tests {
         let enc = encode_request(&req);
         assert_eq!(&enc[..enc.len() - 1], line.as_bytes());
         assert!(decode_request(format!("listcfg{0}x{0}1{0}0", '\u{1f}').as_bytes()).is_err());
+    }
+
+    #[test]
+    fn idlecfg_round_trips() {
+        let line = format!("idlecfg{0}600", '\u{1f}');
+        let req = decode_request(line.as_bytes()).unwrap();
+        assert_eq!(
+            req,
+            Request::IdleConfig {
+                after: std::time::Duration::from_secs(600)
+            }
+        );
+        let enc = encode_request(&req);
+        assert_eq!(&enc[..enc.len() - 1], line.as_bytes());
+    }
+
+    #[test]
+    fn idlecfg_rejects_bad_fields() {
+        for line in [
+            "idlecfg\x1fx",
+            "idlecfg",
+            "idlecfg\x1f1\x1f2",
+            "idlecfg\x1f-1",
+        ] {
+            assert!(
+                matches!(
+                    decode_request(line.as_bytes()),
+                    Err(DecodeError::Malformed { id: None })
+                ),
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn idle_response_round_trips() {
+        let enc = encode_response(&Response::Idle);
+        assert_eq!(enc, b"idle\n");
+        assert_eq!(decode_response(b"idle").unwrap(), Response::Idle);
+        assert!(decode_response(b"idle\x1fx").is_err());
     }
 
     #[test]
