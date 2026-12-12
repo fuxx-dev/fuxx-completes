@@ -72,6 +72,7 @@
   # The idle-sleep chore (2026-12-12): the core exits after this many seconds with no line from
   # us (0 = never), and the state is `asleep` until a new one starts at the next prompt or key.
   typeset -gi _FUXX_AS_IDLE_SECS=600
+  typeset -gi _FUXX_AS_INSTALLED=0   # 1 once _fuxx_as_install_once ran: a new core doesn't redo it
   # The host channel (design §5.5, M2): 1 in host mode (the terminal draws; no core here), why
   # it is off when asked for, the messages waiting for ZLE, the last `buffer` sent and its id.
   typeset -gi _FUXX_AS_HOST=0
@@ -233,14 +234,18 @@ _fuxx_as_start() {
     return 0
   fi
   _fuxx_as_wrap_widgets
-  _fuxx_as_install_once
+  # Once per shell: run again for a woken core, it would find our own keys and record them as
+  # the user's (`kept`, shown by doctor).
+  (( _FUXX_AS_INSTALLED )) || { _fuxx_as_install_once; _FUXX_AS_INSTALLED=1 }
   _FUXX_AS_STATE=on
 }
 
 # The second argument, when given, is why (shown by `doctor`, design §7).
 # `_fuxx_as_stop kill`: the core may still be alive (hung, wrong protocol, shell exit), so end it.
 # `_fuxx_as_stop` with anything else: the core is already gone (EOF or read error), and its pid
-# may belong to another process by now, so it is never signalled.
+# may belong to another process by now, so it is never signalled. `_fuxx_as_stop sleep`: it went
+# idle; the state is `asleep` and the ghost text and list stay on screen (still right, and taking
+# one needs no core).
 _fuxx_as_stop() {
   emulate -L zsh
   local why=${1-}
@@ -258,6 +263,10 @@ _fuxx_as_stop() {
   _FUXX_AS_RFD='' _FUXX_AS_WFD='' _FUXX_AS_KEEPFD='' _FUXX_AS_PID=''
   _FUXX_AS_INFLIGHT_ID=''
   _FUXX_AS_UNREAD=0 _FUXX_AS_SINCE_SUGGEST=0
+  if [[ $why == sleep ]]; then
+    _FUXX_AS_STATE=asleep _FUXX_AS_WHY=''
+    return 0
+  fi
   _FUXX_AS_STATE=off
   [[ -n ${2-} ]] && _FUXX_AS_WHY=$2
   # Inside a handler the line's variables only exist in a widget; elsewhere clear directly.
@@ -360,8 +369,7 @@ _fuxx_as_on_line() {
     idle)
       # The core heard nothing for _FUXX_AS_IDLE_SECS and is exiting: not a crash. It is gone,
       # so it is never signalled; a new one starts at the next prompt or key.
-      _fuxx_as_stop gone
-      _FUXX_AS_STATE=asleep _FUXX_AS_WHY=''
+      _fuxx_as_stop sleep
       ;;
     ready)
       _fuxx_as_unlink_pipes

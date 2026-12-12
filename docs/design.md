@@ -666,8 +666,9 @@ The shell plugins can't link a Rust crate, so they talk to a small binary, `fuxx
   (bash only ever reads at a prompt or key), so at each prompt both adapters first read the lines
   already waiting, and wake a sleeping core, before the command's `ran` and `prev` go out.
   **zsh:** the key that wakes it sends its request straight after `hello` (an answer may be empty
-  while history loads, about 55 ms measured; the next key shows the ghost text); the ghost text on
-  screen goes when the core goes. **bash:** the explicit key that finds an `idle` starts a new
+  while history loads, about 55 ms measured; the next key shows the ghost text); the ghost text and
+  the list on screen stay when the core goes (they are still right, and taking one needs no core),
+  and the keys are set up once per shell, not again for the new core (final review). **bash:** the explicit key that finds an `idle` starts a new
   core and does nothing (no `sync` wait on a core still starting); the keys are bound once, not
   again for the new core. fish and host mode keep no core and are unchanged. A fresh core answers
   `ready` in 2–5 ms (measured 2026-12-12).

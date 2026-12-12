@@ -3845,3 +3845,48 @@ fn a_long_command_wakes_the_core_and_its_report_arrives() {
     );
     assert_eq!(adapter_state(&mut z), "on");
 }
+
+#[test]
+fn the_ghost_text_and_list_stay_when_the_core_sleeps() {
+    // Both are still right, and taking one needs no core (final review of the idle chore).
+    let mut z = ZshHarness::start(ZshOpts {
+        rc_after: idle_rc(),
+        ..git_list()
+    });
+    z.send("git s");
+    let s = z.wait_state(|s| s.postdisplay.contains('\n'));
+    let shown = s.postdisplay.clone();
+    let pid = s.core_pid.expect("core pid");
+    assert!(
+        poll(Duration::from_secs(3), || !alive(pid)),
+        "core {pid} never went to sleep"
+    );
+    z.wait_state(|s| s.core_pid.is_none());
+    assert_eq!(adapter_state(&mut z), "asleep");
+    assert_eq!(z.state().postdisplay, shown);
+    z.send("\x1b2");
+    z.wait_state(|s| s.buffer == "git status");
+}
+
+#[test]
+fn a_woken_core_keeps_the_keys_ours() {
+    let mut z = ZshHarness::start(ZshOpts {
+        rc_after: idle_rc(),
+        ..git_history()
+    });
+    z.send("git p");
+    let first = z
+        .wait_state(|s| s.postdisplay == "ush origin main")
+        .core_pid
+        .expect("core pid");
+    z.send("\x15");
+    assert!(poll(Duration::from_secs(3), || !alive(first)));
+    z.wait_state(|s| s.core_pid.is_none());
+    z.send("git p");
+    z.wait_state(|s| s.postdisplay == "ush origin main" && s.core_pid.is_some());
+    z.send("\x15");
+    z.run("fuxx-completes doctor >| $HOME/doc");
+    let doc = std::fs::read_to_string(z.home().join("doc")).unwrap();
+    assert!(doc.lines().any(|l| l == "state        on"), "{doc}");
+    assert!(!doc.contains(" kept"), "our keys reported as kept: {doc}");
+}
