@@ -31,6 +31,27 @@ fuxx's own roadmap.
 
 Newest first. Add an entry whenever a task is ready.
 
+- **2026-12-12** — **0.1.2 released on all four channels (the user: "commit + push + release it").**
+  The idle-sleep chore (entry below) reviewed once (Opus, whole branch): no Critical; the one
+  Important (zsh set its keys up again for a woken core, so `doctor` called them `kept`) and one
+  Minor re-graded Important (sleep cleared the screen but left the list's keys acting on an
+  invisible list) fixed test-first (5cb2cd9): the ghost text and list now stay when the core
+  sleeps. Deferred minors: a bash core that goes idle during a key's 50 ms wait leaves explicit
+  keys idle until the next prompt; a line arriving in the instant the idle deadline fires is
+  dropped; an `idlecfg` near `u64::MAX` overflows; the waking zsh key's ~3 ms of process start
+  isn't stated in §5.5. Matrices: zsh 5.3.1/5.8.1/5.9 186/186 each, bash 4.0/5.3 38/38 each.
+  **Size limit 768 → 800 KB** (the user's call): the Intel build was 787,288 bytes, one 4 KB page
+  over (0.1.1: 783,184; Apple Silicon unchanged at 718,752). Version 0.1.2 (02449e4), `main`
+  fast-forwarded and pushed; `scripts/package.sh` (rustup's 1.97.1 first on `PATH`) made both
+  zips; tag `v0.1.2`; GitHub release "v0.1.2 — idle shells let go" (latest), both zips
+  re-downloaded and matching `SHA256SUMS` and GitHub's digests. Tap `fuxx-dev/homebrew-tap`:
+  `Formula/fuxx-completes.rb` from `scripts/formula.sh 0.1.2` (62d8969); `brew install`, `brew
+  test` and `brew audit --strict` passed and the binary printed `fuxx-completes 0.1.2`, then
+  uninstalled, untapped and the cache cleared. crates.io: `fuxx-completes-core`,
+  `fuxx-autosuggestions` and `fuxx-completes` 0.1.2 published; `cargo install` into a throwaway
+  root under `target/` ran (`fuxx-completes 0.1.2`), then removed. Waiting for your look in fuxx
+  (Settings → Plugins → update, a shell left 10 minutes, then typing).
+
 - **2026-12-12** — **Chore: an idle core goes to sleep (the user: "can we make the active zsh to be
   inactive if idle for about 10 minutes?", then "commit + push + release it").** Every zsh and bash
   shell kept its `fuxx-completes serve` for as long as it lived (eight in the user's Activity
@@ -41,7 +62,7 @@ Newest first. Add an entry whenever a task is ready.
   core already sent before reporting the command just run, so a command that outlasts the idle
   time (an AI agent's) still reaches a live core; a test proves the report is lost without that
   read. New tests: protocol (3), serve loop (4), zsh (3, one exact-wire test updated), bash (4).
-  Built in the session on branch `chore/idle-sleep`.
+  Built in the session on branch `chore/idle-sleep`; released as 0.1.2 (entry above).
 
 - **2026-11-25** — **0.1.1 released on all four channels (the user: "commit, push and release it").** The gutter-list
   look committed on `chore/gutter-list` (c8e4c56), version 0.1.1 (0db7c60: `[workspace.package]`,
