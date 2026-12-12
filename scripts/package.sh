@@ -21,7 +21,7 @@ fail() {
   exit 1
 }
 
-limit=786432 # design §3, cli/tests/size.rs: 768 KB per binary
+limit=819200 # design §3, cli/tests/size.rs: 800 KB per binary
 expected='LICENSE-APACHE
 LICENSE-MIT
 THIRD_PARTY_NOTICES.md

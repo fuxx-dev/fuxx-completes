@@ -1,10 +1,11 @@
-//! The size budget of the release binary: under 768 KB as a whole. M1b allowed 150 KB on top of
+//! The size budget of the release binary: under 800 KB as a whole. M1b allowed 150 KB on top of
 //! M1's 502,800 bytes; M1d (safety and polish) went past that at 702,224 bytes, and the user chose
-//! one limit for the whole binary instead (2026-11-22).
+//! one limit for the whole binary instead (2026-11-22): 768 KB, raised to 800 KB on 2026-12-12
+//! when 0.1.2's Intel build (787,288 bytes) went one 4 KB page past it (the user's call).
 //! Run in release: `cargo test --release -p fuxx-completes --test size -- --ignored`.
 
 const M1_BINARY: u64 = 502_800;
-const LIMIT: u64 = 768 * 1024;
+const LIMIT: u64 = 800 * 1024;
 
 #[test]
 #[ignore = "measures the release binary; run it with --release -- --ignored"]

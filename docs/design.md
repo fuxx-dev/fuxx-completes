@@ -141,7 +141,9 @@ within 10 ms at p95. **The release binary grew to 702,224 bytes** (+66,480 over 
 the repo tier +33 KB, the fix +17 KB, `why` and `--report` +17 KB, the filters under 1 KB), past
 `cli/tests/size.rs`'s limit of 656,400 (M1's binary + M1b's 150 KB budget, which M1c already
 used part of). The user's call (2026-11-22): one limit for the whole binary, **768 KB**
-(786,432 bytes), which `cli/tests/size.rs` now checks. **M2, measured 2026-11-23** (release,
+(786,432 bytes), which `cli/tests/size.rs` now checks. **Raised to 800 KB** (819,200 bytes,
+`cli/tests/size.rs` and `scripts/package.sh`) on 2026-12-12, the user's call: 0.1.2's Intel
+build was 787,288 bytes, one 4 KB page over (0.1.1's was 783,184; Apple Silicon stayed 718,752). **M2, measured 2026-11-23** (release,
 Apple Silicon, `cli/tests/latency.rs`): bash's `sync` requests on a 100,000-entry timestamped
 bash history, through the real serve loop and timed from the write to the reply line, p50 18 µs,
 p95 36 µs, max 0.72 ms (well inside the 50 ms wait); the zsh-history suggestions p50 45 µs, p95
