@@ -43,7 +43,8 @@
     expand-or-complete-prefix list-choices menu-complete menu-expand-or-complete
     reverse-menu-complete accept-and-menu-complete list-expand menu-select )
   (( $+_FUXX_AS_STATE )) && return 0
-  # State. '' until the first prompt, then `on` or `off`; why it is off (design §7).
+  # State. '' until the first prompt, then `on` or `off`, or `asleep` after the core went idle;
+  # why it is off (design §7).
   typeset -g _FUXX_AS_STATE='' _FUXX_AS_WHY=''
   # Which copy runs, other copies that stayed off, and the data folder fuxx named while it
   # sourced us (it unsets the variable afterwards, design §8).
@@ -68,6 +69,9 @@
   typeset -gA _FUXX_AS_LIST_VAL _FUXX_AS_LIST_SRC
   typeset -ga _FUXX_AS_LIST_ITEMS=() _FUXX_AS_HLS=()
   typeset -g _FUXX_AS_PID=''
+  # The idle-sleep chore (2026-12-12): the core exits after this many seconds with no line from
+  # us (0 = never), and the state is `asleep` until a new one starts at the next prompt or key.
+  typeset -gi _FUXX_AS_IDLE_SECS=600
   # The host channel (design §5.5, M2): 1 in host mode (the terminal draws; no core here), why
   # it is off when asked for, the messages waiting for ZLE, the last `buffer` sent and its id.
   typeset -gi _FUXX_AS_HOST=0
@@ -217,7 +221,8 @@ _fuxx_as_start() {
     _fuxx_as_stop kill start-failed
     return 0
   fi
-  if ! _fuxx_as_send hello 1 zsh "$ZSH_VERSION" zsh "${HISTFILE:+${HISTFILE:a}}" autosuggestions; then
+  if ! _fuxx_as_send hello 1 zsh "$ZSH_VERSION" zsh "${HISTFILE:+${HISTFILE:a}}" autosuggestions \
+     || ! _fuxx_as_send idlecfg $_FUXX_AS_IDLE_SECS; then
     _fuxx_as_stop kill write-failed
     return 0
   fi
@@ -297,6 +302,7 @@ _fuxx_as_send() {
 # Asks for a suggestion for $BUFFER; one request in flight at a time.
 _fuxx_as_request() {
   emulate -L zsh
+  [[ $_FUXX_AS_STATE == asleep ]] && _fuxx_as_start
   [[ $_FUXX_AS_STATE == on ]] || return 0
   if (( _FUXX_AS_HOST )); then
     _fuxx_as_host_forward
@@ -336,14 +342,27 @@ _fuxx_as_request() {
 # Called by `zle -F` when the core's answer pipe is readable (or has failed).
 _fuxx_as_on_response() {
   emulate -L zsh
-  local fd=$1 err=${2-} line nl=$'\n' rs=$'\x1e'
-  local -a f
+  local fd=$1 err=${2-} line
   if [[ -n $err ]] || ! IFS= read -r -u $fd line 2>/dev/null; then
     _fuxx_as_stop gone exited
     return 0
   fi
+  _fuxx_as_on_line "$line"
+}
+
+# One line from the core: from the handler above, or read at the prompt (_fuxx_as_precmd).
+_fuxx_as_on_line() {
+  emulate -L zsh
+  local line=$1 nl=$'\n' rs=$'\x1e'
+  local -a f
   f=( "${(@ps:\x1f:)line}" )
   case $f[1] in
+    idle)
+      # The core heard nothing for _FUXX_AS_IDLE_SECS and is exiting: not a crash. It is gone,
+      # so it is never signalled; a new one starts at the next prompt or key.
+      _fuxx_as_stop gone
+      _FUXX_AS_STATE=asleep _FUXX_AS_WHY=''
+      ;;
     ready)
       _fuxx_as_unlink_pipes
       _fuxx_as_close_spare
@@ -925,6 +944,14 @@ _fuxx_as_precmd() {
     _fuxx_as_start
     return 0
   fi
+  # A core that went idle while a command ran said so while ZLE wasn't watching its pipe: read
+  # what is waiting first, and wake a sleeping core, so the reports below reach a live one.
+  local resp
+  while [[ $_FUXX_AS_STATE == on && -n $_FUXX_AS_RFD ]] \
+        && IFS= read -r -t 0 -u $_FUXX_AS_RFD resp 2>/dev/null; do
+    _fuxx_as_on_line "$resp"
+  done
+  [[ $_FUXX_AS_STATE == asleep ]] && _fuxx_as_start
   [[ $_FUXX_AS_STATE == on ]] && _fuxx_as_wrap_widgets
   [[ -n $_FUXX_AS_NOTED ]] || return 0
   local noted=$_FUXX_AS_NOTED E

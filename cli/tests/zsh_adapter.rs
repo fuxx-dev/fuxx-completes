@@ -184,7 +184,7 @@ fn sends_hello_then_one_suggest_in_flight() {
     assert_eq!(
         wire,
         format!(
-            "{hello}suggest{US}1{US}async{US}1{US}{}{US}a{US}\n",
+            "{hello}idlecfg{US}600\nsuggest{US}1{US}async{US}1{US}{}{US}a{US}\n",
             home.display()
         )
     );
@@ -3719,4 +3719,129 @@ fn brew_copy_and_fuxx_copy_one_runs() {
         .join("Library/Application Support/fuxx/plugin-data")
         .exists());
     assert_eq!(var(&mut z, "\"$_FUXX_AS_DATA\""), "");
+}
+
+// The idle-sleep chore (2026-12-12): an idle core says `idle` and exits; the shell marks it
+// `asleep` and starts a new one at the next prompt or key.
+
+/// rc lines: a 1-second idle time and a key (`^[[9998~`) that writes `$_FUXX_AS_STATE` to
+/// `$HOME/st` without running a command (a command line would wake the core).
+fn idle_rc() -> String {
+    "_FUXX_AS_IDLE_SECS=1\n\
+     _t_st() { print -r -- $_FUXX_AS_STATE >| $HOME/st }\n\
+     zle -N _t_st\n\
+     bindkey '^[[9998~' _t_st"
+        .into()
+}
+
+fn adapter_state(z: &mut ZshHarness) -> String {
+    let st = z.home().join("st");
+    let _ = std::fs::remove_file(&st);
+    z.send("\x1b[9998~");
+    assert!(
+        poll(Duration::from_secs(3), || std::fs::read_to_string(&st)
+            .is_ok()),
+        "no state written"
+    );
+    std::fs::read_to_string(&st).unwrap().trim().to_string()
+}
+
+#[test]
+fn sends_idlecfg_after_hello() {
+    let mut z = ZshHarness::start(ZshOpts {
+        core_script: Some(r#"exec cat > "$HOME/wire.log""#),
+        ..Default::default()
+    });
+    z.send("abc");
+    let home = z.home().to_path_buf();
+    assert!(
+        poll(Duration::from_secs(3), || read_wire(&home)
+            .contains("suggest")),
+        "wire: {:?}",
+        read_wire(&home)
+    );
+    let wire = read_wire(&home);
+    let lines: Vec<&str> = wire.lines().collect();
+    assert!(lines[0].starts_with("hello"), "{wire:?}");
+    assert_eq!(lines[1], format!("idlecfg{US}600"), "{wire:?}");
+}
+
+#[test]
+fn an_idle_core_sleeps_and_typing_wakes_it() {
+    let mut z = ZshHarness::start(ZshOpts {
+        rc_after: idle_rc(),
+        ..git_history()
+    });
+    z.send("git p");
+    let first = z
+        .wait_state(|s| s.postdisplay == "ush origin main")
+        .core_pid
+        .expect("core pid");
+    z.send("\x15"); // ^U: an empty line sends nothing, so the idle clock runs
+    assert!(
+        poll(Duration::from_secs(3), || !alive(first)),
+        "core {first} never went to sleep"
+    );
+    let s = z.wait_state(|s| s.core_pid.is_none());
+    assert_eq!(s.buffer, "");
+    assert_eq!(adapter_state(&mut z), "asleep");
+    let screen = printable(&z.screen_now()).to_lowercase();
+    assert!(
+        !screen.contains("fuxx") && !screen.contains("error"),
+        "{screen:?}"
+    );
+    z.send("git p");
+    let s = z.wait_state(|s| s.postdisplay == "ush origin main" && s.core_pid.is_some());
+    assert_ne!(s.core_pid, Some(first));
+    assert_eq!(adapter_state(&mut z), "on");
+}
+
+#[test]
+fn a_long_command_wakes_the_core_and_its_report_arrives() {
+    // The real core behind a recorder: each core's lines go to wire.log, and the pid of each
+    // core started is appended to cores.
+    let real = env!("CARGO_BIN_EXE_fuxx-completes");
+    let mut z = ZshHarness::start(ZshOpts {
+        core_script: Some(
+            r#"echo $$ >> "$HOME/cores"; tee -a "$HOME/wire.log" | "$REAL_CORE" serve"#,
+        ),
+        rc_before: format!("export REAL_CORE='{real}'"),
+        rc_after: idle_rc(),
+        ..git_history()
+    });
+    let home = z.home().to_path_buf();
+    // The first core is up and answering before the command (a core started late under load
+    // reads its queued lines late, and its idle clock with them).
+    z.send("git p");
+    z.wait_state(|s| s.postdisplay == "ush origin main");
+    z.send("\x15");
+    z.run("sleep 3; echo marker");
+    let starts = || {
+        std::fs::read_to_string(home.join("cores"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    assert!(
+        poll(Duration::from_secs(3), || starts() == 2),
+        "cores started: {}",
+        starts()
+    );
+    let prev = format!("prev{US}sleep 3; echo marker{US}0");
+    assert!(
+        poll(Duration::from_secs(3), || read_wire(&home).contains(&prev)),
+        "wire: {:?}",
+        read_wire(&home)
+    );
+    let wire = read_wire(&home);
+    let second_hello = wire
+        .match_indices("hello")
+        .nth(1)
+        .expect("a second hello")
+        .0;
+    assert!(
+        wire[second_hello..].contains(&prev),
+        "the report went to the sleeping core: {wire:?}"
+    );
+    assert_eq!(adapter_state(&mut z), "on");
 }
